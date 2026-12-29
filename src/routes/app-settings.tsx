@@ -13,12 +13,14 @@ import { LanguageInput } from "#/components/features/settings/app-settings/langu
 import { ThemeInput } from "#/components/features/settings/app-settings/theme-input";
 import { GettingStartedChecklistSwitch } from "#/components/features/settings/app-settings/getting-started-checklist-switch";
 import { RecommendedAutomationsSwitch } from "#/components/features/settings/app-settings/recommended-automations-switch";
+import { ChatAttachmentSettings } from "#/components/features/settings/app-settings/chat-attachment-settings";
 import { VoiceInputSettings } from "#/components/features/settings/app-settings/voice-input-settings";
 import { RunningVersionsSection } from "#/components/features/settings/app-settings/running-versions-section";
 import {
   displayErrorToast,
   displaySuccessToast,
 } from "#/utils/custom-toast-handlers";
+import { normalizeChatAttachmentDirectory } from "#/utils/chat-attachment-directory";
 import { retrieveAxiosErrorMessage } from "#/utils/retrieve-axios-error-message";
 import { AppSettingsInputsSkeleton } from "#/components/features/settings/app-settings/app-settings-inputs-skeleton";
 import { SettingsDropdownInput } from "#/components/features/settings/settings-dropdown-input";
@@ -69,6 +71,19 @@ function AppSettingsForm() {
   const [titleLlmProfileInput, setTitleLlmProfileInput] = React.useState<
     string | null | undefined
   >(undefined);
+
+  // Undefined until edited, so the field follows the stored value until then.
+  const [attachmentDirectoryInput, setAttachmentDirectoryInput] =
+    React.useState<string | undefined>(undefined);
+
+  const storedAttachmentDirectory = settings?.chat_attachment_directory ?? "";
+  // Null means the typed value would leave the workspace and cannot be saved.
+  const attachmentDirectory = normalizeChatAttachmentDirectory(
+    attachmentDirectoryInput ?? storedAttachmentDirectory,
+  );
+  const attachmentDirectoryHasChanged =
+    attachmentDirectoryInput !== undefined &&
+    attachmentDirectory !== storedAttachmentDirectory;
 
   const storedTitleLlmProfile = React.useMemo(() => {
     const preference = settings?.title_llm_profile ?? null;
@@ -131,6 +146,12 @@ function AppSettingsForm() {
         git_user_name: gitUserName,
         git_user_email: gitUserEmail,
         title_llm_profile: selectedTitleLlmProfile,
+        // Sent only when edited, so a tab that loaded an older value does not
+        // write it back.
+        ...(attachmentDirectoryHasChanged &&
+          attachmentDirectory !== null && {
+            chat_attachment_directory: attachmentDirectory,
+          }),
       },
       {
         onSuccess: () => {
@@ -142,6 +163,7 @@ function AppSettingsForm() {
           setGitUserNameHasChanged(false);
           setGitUserEmailHasChanged(false);
           setTitleLlmProfileInput(undefined);
+          setAttachmentDirectoryInput(undefined);
         },
         onError: (error) => {
           const errorMessage = retrieveAxiosErrorMessage(error);
@@ -191,7 +213,8 @@ function AppSettingsForm() {
     !soundNotificationsSwitchHasChanged &&
     selectedTitleLlmProfile === storedTitleLlmProfile &&
     !gitUserNameHasChanged &&
-    !gitUserEmailHasChanged;
+    !gitUserEmailHasChanged &&
+    !attachmentDirectoryHasChanged;
 
   const shouldBeLoading = !settings || isLoading || areLlmProfilesLoading;
 
@@ -200,7 +223,8 @@ function AppSettingsForm() {
       data-testid="app-settings-screen"
       onSubmit={(event) => {
         event.preventDefault();
-        if (!isPending) formAction(new FormData(event.currentTarget));
+        if (!isPending && attachmentDirectory !== null)
+          formAction(new FormData(event.currentTarget));
       }}
       className="flex flex-col gap-6"
     >
@@ -282,6 +306,15 @@ function AppSettingsForm() {
 
           <VoiceInputSettings />
 
+          {/* Only the local Agent Server stores this preference. */}
+          {!isCloudBackend && (
+            <ChatAttachmentSettings
+              directory={attachmentDirectoryInput ?? storedAttachmentDirectory}
+              isInvalid={attachmentDirectory === null}
+              onDirectoryChange={setAttachmentDirectoryInput}
+            />
+          )}
+
           <div className="border-t border-border pt-6 mt-2">
             <h3 className="text-lg font-medium mb-2">
               {t(I18nKey.SETTINGS$GIT_SETTINGS)}
@@ -316,7 +349,9 @@ function AppSettingsForm() {
                 testId="submit-button"
                 variant="primary"
                 type="submit"
-                isDisabled={isPending || formIsClean}
+                isDisabled={
+                  isPending || formIsClean || attachmentDirectory === null
+                }
               >
                 {!isPending && t(I18nKey.SETTINGS$SAVE_CHANGES)}
                 {isPending && t(I18nKey.SETTINGS$SAVING)}

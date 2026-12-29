@@ -379,6 +379,104 @@ describe("AppSettingsScreen", () => {
     });
   });
 
+  describe("chat attachment folder", () => {
+    /** An agent server that keeps what the form saves. */
+    function mockStoredSettings(overrides: Partial<Settings> = {}) {
+      let stored = buildSettings(overrides);
+      vi.spyOn(SettingsService, "getSettings").mockImplementation(
+        async () => stored,
+      );
+      return vi
+        .spyOn(SettingsService, "saveSettings")
+        .mockImplementation(async (patch) => {
+          stored = { ...stored, ...patch };
+          return true;
+        });
+    }
+
+    it("saves the normalized folder and shows it after saving", async () => {
+      const save = mockStoredSettings();
+      const user = userEvent.setup();
+      renderAppSettingsScreen();
+      const input = await screen.findByTestId(
+        "chat-attachment-directory-input",
+      );
+
+      await user.type(input, "./artifacts/uploads/");
+      await user.click(screen.getByTestId("submit-button"));
+
+      await waitFor(() => expect(input).toHaveValue("artifacts/uploads"));
+      expect(save).toHaveBeenCalledWith(
+        expect.objectContaining({
+          chat_attachment_directory: "artifacts/uploads",
+        }),
+      );
+      expect(screen.getByTestId("submit-button")).toBeDisabled();
+    });
+
+    it("clears a saved folder", async () => {
+      const save = mockStoredSettings({ chat_attachment_directory: "uploads" });
+      const user = userEvent.setup();
+      renderAppSettingsScreen();
+      const input = await screen.findByTestId(
+        "chat-attachment-directory-input",
+      );
+      expect(input).toHaveValue("uploads");
+
+      await user.clear(input);
+      await user.click(screen.getByTestId("submit-button"));
+
+      await waitFor(() =>
+        expect(save).toHaveBeenCalledWith(
+          expect.objectContaining({ chat_attachment_directory: "" }),
+        ),
+      );
+    });
+
+    it("explains and blocks a folder outside the workspace", async () => {
+      const save = mockStoredSettings();
+      const user = userEvent.setup();
+      renderAppSettingsScreen();
+      const input = await screen.findByTestId(
+        "chat-attachment-directory-input",
+      );
+
+      await user.type(input, "../outside{Enter}");
+
+      expect(screen.getByRole("alert")).toHaveTextContent(
+        "SETTINGS$CHAT_ATTACHMENTS_DIRECTORY_INVALID",
+      );
+      expect(input).toBeInvalid();
+      expect(screen.getByTestId("submit-button")).toBeDisabled();
+      expect(save).not.toHaveBeenCalled();
+    });
+
+    it("leaves the folder out of a save that did not edit it", async () => {
+      const save = mockStoredSettings({ chat_attachment_directory: "uploads" });
+      const user = userEvent.setup();
+      renderAppSettingsScreen();
+
+      await user.type(await screen.findByTestId("git-user-name-input"), "x");
+      await user.click(screen.getByTestId("submit-button"));
+
+      await waitFor(() => expect(save).toHaveBeenCalled());
+      expect(save.mock.calls[0][0]).not.toHaveProperty(
+        "chat_attachment_directory",
+      );
+    });
+
+    it("is not offered on a cloud backend, which does not store it", async () => {
+      activeBackendState.kind = "cloud";
+      mockStoredSettings();
+      renderAppSettingsScreen();
+
+      await screen.findByTestId("git-user-name-input");
+      expect(
+        screen.queryByTestId("chat-attachment-directory-input"),
+      ).not.toBeInTheDocument();
+    });
+  });
+
   it("saves a dedicated title generation profile", async () => {
     vi.spyOn(ProfilesService, "listProfiles").mockResolvedValue({
       profiles: [

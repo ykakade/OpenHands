@@ -112,6 +112,11 @@ export type Settings = {
   workspace_file_discovery?: Record<string, WorkspaceFileDiscovery | null>;
   /** Ordered ids of automations pinned to the home dashboard (local only). */
   home_pinned_automations?: string[];
+  /**
+   * Workspace-relative directory chat attachments are saved to (local only).
+   * Empty or unset keeps them in the workspace root.
+   */
+  chat_attachment_directory?: string;
   /** Whether the local Agent Server's Getting Started checklist is dismissed. */
   getting_started_checklist_dismissed?: boolean;
   llm_model: string;

@@ -410,6 +410,8 @@ overflow on the dialog body. Both owners reject new arbitrary values.
 
 Local Files discovery preferences belong to `misc_settings.app_preferences.workspace_file_discovery`, keyed by working directory on the active backend. `useWorkspaceFileDiscovery` reads the settings cache and saves sparse workspace patches. Preserve default exclusions and the 2,000-file cap when no configuration exists. Fetch one extra result to distinguish truncation from an exact-size list. Cloud keeps its server-side listing contract without these controls.
 
+The chat attachment directory is `misc_settings.app_preferences.chat_attachment_directory`, workspace-relative and local only; Settings > Application is its one writer. `uploadFilesToConversation` reads it through `SettingsService.getChatAttachmentDirectory`, so every attachment flow shares it, and returns workspace-relative paths for the prompt. Validate it with `normalizeChatAttachmentDirectory`: a value that could leave the workspace must never reach an upload path. A failed settings read skips the files instead of saving them to the workspace root.
+
 ## Conversation reading bounds
 
 `btw-messages-height` retains 40vh and `overview-mobile-content-height`

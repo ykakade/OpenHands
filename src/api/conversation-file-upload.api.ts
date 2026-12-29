@@ -6,9 +6,10 @@ import { getActiveBackend } from "#/api/backend-registry/active-store";
 import { batchGetCloudConversations } from "#/api/cloud/conversation-service.api";
 import type { AppConversation } from "#/api/conversation-service/agent-server-conversation-service.types";
 import type { FileUploadSuccessResponse } from "#/api/open-hands.types";
+import SettingsService from "#/api/settings-service/settings-service.api";
 import {
   buildWorkspaceUploadPath,
-  getSafeUploadFileName,
+  getWorkspaceUploadRelativePath,
   resolveConversationUploadWorkingDir,
 } from "#/api/workspace-upload-path";
 
@@ -70,6 +71,9 @@ function requireCloudRuntime(
 /**
  * Upload attachments into the conversation workspace. Local conversations use
  * the bundled agent-server; cloud conversations target the provisioned runtime.
+ *
+ * `uploaded_files` holds each file's path relative to the conversation's working
+ * dir, including the user's configured attachment directory on local backends.
  */
 export async function uploadFilesToConversation(
   conversationId: string,
@@ -126,23 +130,49 @@ export async function uploadFilesToConversation(
     currentConversation,
   );
   assertActiveEnvironment(environment);
+
+  let attachmentDirectory: string;
+  try {
+    attachmentDirectory = await SettingsService.getChatAttachmentDirectory();
+  } catch (error) {
+    // Report it like any failed upload, so the callers' own handling applies.
+    const reason = getUploadErrorReason(error);
+    return {
+      uploaded_files: [],
+      skipped_files: files.map(({ name }) => ({ name, reason })),
+    };
+  }
+  assertActiveEnvironment(environment);
+
   return uploadFilesToRuntime({
     conversationId,
     files,
     workingDir,
+    attachmentDirectory,
     conversationUrl,
     sessionApiKey,
   });
+}
+
+function getUploadErrorReason(error: unknown): string {
+  return error instanceof Error ? error.message : "Upload failed";
 }
 
 async function uploadFilesToRuntime(options: {
   conversationId: string;
   files: File[];
   workingDir: string;
+  attachmentDirectory?: string;
   conversationUrl: string | null;
   sessionApiKey: string | null;
 }): Promise<FileUploadSuccessResponse> {
-  const { files, workingDir, conversationUrl, sessionApiKey } = options;
+  const {
+    files,
+    workingDir,
+    attachmentDirectory,
+    conversationUrl,
+    sessionApiKey,
+  } = options;
   const environment = getActiveBackend();
   const workspace = new RemoteWorkspace(
     getAgentServerClientOptions({
@@ -155,26 +185,31 @@ async function uploadFilesToRuntime(options: {
 
   const uploadFile = async (file: File) => {
     try {
-      const safeName = getSafeUploadFileName(file.name);
+      const relativePath = getWorkspaceUploadRelativePath(
+        file.name,
+        attachmentDirectory,
+      );
       // @spec WUP-001 — Build an absolute upload path that's anchored against
       // the agent-server's home dir (when `workingDir` is relative) instead
       // of the filesystem root. Without this, default conversations whose
       // working_dir is `workspace/project/<hex>` (relative) land at
       // `/workspace/project/<hex>/...` on the agent-server, which on macOS
       // and fresh containers is a read-only mount.
-      const uploadPath = await buildWorkspaceUploadPath(file.name, workingDir, {
-        conversationUrl,
-        sessionApiKey,
-      });
+      const uploadPath = await buildWorkspaceUploadPath(
+        file.name,
+        workingDir,
+        { conversationUrl, sessionApiKey },
+        attachmentDirectory,
+      );
       assertActiveEnvironment(environment);
       await workspace.fileUpload(file, uploadPath);
-      return { uploadedFile: safeName, skippedFile: null };
+      return { uploadedFile: relativePath, skippedFile: null };
     } catch (error) {
       return {
         uploadedFile: null,
         skippedFile: {
           name: file.name,
-          reason: error instanceof Error ? error.message : "Upload failed",
+          reason: getUploadErrorReason(error),
         },
       };
     }

@@ -36,17 +36,33 @@ export async function resolveAbsoluteWorkspacePath(
 }
 
 /**
+ * Path of an uploaded file relative to the conversation's working dir, which is
+ * how the agent is told where to find it.
+ *
+ * `directory` must already be normalized by `normalizeChatAttachmentDirectory`.
+ */
+export function getWorkspaceUploadRelativePath(
+  fileName: string,
+  directory = "",
+): string {
+  const safeName = getSafeUploadFileName(fileName);
+  return directory ? `${directory}/${safeName}` : safeName;
+}
+
+/**
  * Build the absolute destination path for a file upload, resolving the
- * working-dir leg via {@link resolveAbsoluteWorkspacePath}.
+ * working-dir leg via {@link resolveAbsoluteWorkspacePath}. The agent-server
+ * creates missing parent directories.
  */
 export async function buildWorkspaceUploadPath(
   fileName: string,
   workingDir: string,
   overrides: AgentServerClientOverrides = {},
+  directory = "",
 ): Promise<string> {
-  const safeName = getSafeUploadFileName(fileName);
+  const relativePath = getWorkspaceUploadRelativePath(fileName, directory);
   const absoluteDir = await resolveAbsoluteWorkspacePath(workingDir, overrides);
-  return `${absoluteDir.replace(/[/\\]+$/, "")}/${safeName}`;
+  return `${absoluteDir.replace(/[/\\]+$/, "")}/${relativePath}`;
 }
 
 /**

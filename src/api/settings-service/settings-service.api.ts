@@ -24,6 +24,7 @@ import {
   type AgentServerClientOptions,
 } from "../agent-server-client-options";
 import { withRetry } from "../with-retry";
+import { normalizeChatAttachmentDirectory } from "#/utils/chat-attachment-directory";
 
 /**
  * Fields the agent-server stores under `misc_settings.app_preferences` (see
@@ -43,6 +44,7 @@ export const APP_PREFERENCE_FIELDS = [
   "run_router_at_conversation_start",
   "workspace_file_discovery",
   "home_pinned_automations",
+  "chat_attachment_directory",
   "getting_started_checklist_dismissed",
   "default_profile_migrated",
 ] as const;
@@ -638,6 +640,37 @@ class SettingsService {
       console.warn("Failed to fetch settings from API, using defaults:", error);
       return syncDerivedSettings({});
     }
+  }
+
+  /**
+   * Get the workspace-relative directory chat attachments are saved to, or an
+   * empty string for the workspace root. Only a local backend stores one.
+   *
+   * @throws Error if the settings cannot be fetched. `getSettings` falls back to
+   *   defaults, which here would drop the files into the workspace root the
+   *   user asked to keep clean.
+   */
+  static async getChatAttachmentDirectory(): Promise<string> {
+    const { backend } = getActiveBackend();
+    if (backend.kind === "cloud") return "";
+
+    const connectionRevision = backend.connectionRevision ?? 0;
+    let response = readCachedSettings(
+      backend.id,
+      connectionRevision,
+      "redacted",
+    );
+    if (!response) {
+      response = await this.fetchSettingsFromApi();
+      cacheSettings(backend.id, connectionRevision, "redacted", response);
+    }
+    const stored =
+      response.misc_settings?.app_preferences?.chat_attachment_directory;
+    // The stored value can be edited outside Canvas. One that would leave the
+    // workspace counts as unset.
+    return typeof stored === "string"
+      ? (normalizeChatAttachmentDirectory(stored) ?? "")
+      : "";
   }
 
   /**

@@ -8,10 +8,12 @@ import {
 import type { Backend } from "#/api/backend-registry/types";
 import { uploadFilesToConversation } from "#/api/conversation-file-upload.api";
 import { clearAgentServerHomeDirCache } from "#/api/agent-server-home";
+import SettingsService from "#/api/settings-service/settings-service.api";
 
 const fileUploadMock = vi.fn();
 const getHomeMock = vi.fn();
 const getConversationMock = vi.fn();
+const getSettingsMock = vi.fn();
 
 vi.mock("@openhands/typescript-client/workspace/remote-workspace", () => ({
   RemoteWorkspace: vi.fn(function RemoteWorkspaceMock() {
@@ -26,7 +28,30 @@ vi.mock("@openhands/typescript-client/clients", () => ({
   FileClient: vi.fn(function FileClientMock() {
     return { getHome: getHomeMock };
   }),
+  SettingsClient: vi.fn(function SettingsClientMock() {
+    return { getSettings: getSettingsMock };
+  }),
 }));
+
+const localBackend: Backend = {
+  id: "local-1",
+  name: "Local",
+  host: "http://127.0.0.1:18000",
+  apiKey: "local-key",
+  kind: "local",
+};
+
+/** Settings as the local agent-server returns them. */
+function storeAttachmentDirectory(directory?: string) {
+  getSettingsMock.mockResolvedValue({
+    agent_settings: {},
+    conversation_settings: {},
+    llm_api_key_is_set: false,
+    misc_settings: {
+      app_preferences: { chat_attachment_directory: directory },
+    },
+  });
+}
 
 const batchGetCloudConversations = vi.fn();
 
@@ -55,6 +80,9 @@ describe("uploadFilesToConversation", () => {
     clearAgentServerHomeDirCache();
     fileUploadMock.mockResolvedValue(undefined);
     batchGetCloudConversations.mockReset();
+    SettingsService.invalidateCache();
+    getSettingsMock.mockReset();
+    storeAttachmentDirectory(undefined);
     getHomeMock.mockReset();
     getHomeMock.mockResolvedValue({ home: "/Users/test" });
     getConversationMock.mockResolvedValue({workspace: {working_dir: "workspace/project"}});
@@ -267,5 +295,91 @@ describe("uploadFilesToConversation", () => {
     expect(maxActiveUploads).toBe(5);
     expect(result.uploaded_files).toEqual(files.map((file) => file.name));
     expect(result.skipped_files).toEqual([]);
+  });
+
+  describe("with a configured attachment directory", () => {
+    const conversation = {
+      id: "conv-1",
+      workspace: { working_dir: "/projects/my-repo" },
+    } as never;
+
+    beforeEach(() => {
+      setRegisteredBackends([localBackend, cloudBackend]);
+      setActiveSelection({ backendId: localBackend.id });
+      storeAttachmentDirectory("artifacts/uploads");
+    });
+
+    it("saves the file there and reports its path relative to the workspace", async () => {
+      const result = await uploadFilesToConversation(
+        "conv-1",
+        [makeFile("../requirements.md")],
+        conversation,
+      );
+
+      expect(fileUploadMock).toHaveBeenCalledWith(
+        expect.anything(),
+        "/projects/my-repo/artifacts/uploads/requirements.md",
+      );
+      expect(result).toEqual({
+        uploaded_files: ["artifacts/uploads/requirements.md"],
+        skipped_files: [],
+      });
+    });
+
+    it("resolves it under the agent-server home when the working dir is relative", async () => {
+      await uploadFilesToConversation("conv-1", [makeFile("a.txt")]);
+
+      expect(fileUploadMock).toHaveBeenCalledWith(
+        expect.anything(),
+        "/Users/test/workspace/project/artifacts/uploads/a.txt",
+      );
+    });
+
+    it("keeps files in the workspace when the stored value points outside it", async () => {
+      storeAttachmentDirectory("../../outside");
+
+      const result = await uploadFilesToConversation(
+        "conv-1",
+        [makeFile("a.txt")],
+        conversation,
+      );
+
+      expect(fileUploadMock).toHaveBeenCalledWith(
+        expect.anything(),
+        "/projects/my-repo/a.txt",
+      );
+      expect(result.uploaded_files).toEqual(["a.txt"]);
+    });
+
+    it("skips the files instead of using the workspace root when settings cannot be read", async () => {
+      getSettingsMock.mockRejectedValue(new Error("settings unavailable"));
+
+      const result = await uploadFilesToConversation(
+        "conv-1",
+        [makeFile("a.txt"), makeFile("b.txt")],
+        conversation,
+      );
+
+      expect(fileUploadMock).not.toHaveBeenCalled();
+      expect(result).toEqual({
+        uploaded_files: [],
+        skipped_files: [
+          { name: "a.txt", reason: "settings unavailable" },
+          { name: "b.txt", reason: "settings unavailable" },
+        ],
+      });
+    });
+
+    it("does not upload when the backend changes while settings load", async () => {
+      getSettingsMock.mockImplementation(async () => {
+        setActiveSelection({ backendId: cloudBackend.id });
+        return { agent_settings: {}, conversation_settings: {} };
+      });
+
+      await expect(
+        uploadFilesToConversation("conv-1", [makeFile("a.txt")], conversation),
+      ).rejects.toThrow("CONVERSATION$START_ENVIRONMENT_CHANGED");
+      expect(fileUploadMock).not.toHaveBeenCalled();
+    });
   });
 });
